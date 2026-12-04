@@ -13,3 +13,8 @@ func unitOnlyHelper() {}
 // its package was initialised, so treat-functions-as-used must keep this live (the VCR
 // environment-setup pattern).
 func initOnlyHelper() {}
+
+// unitOnlyType is used only by the TestUnitHelper unit test: like unitOnlyHelper it
+// is dead by default, but under treat-functions-as-used the unit test is exempt from
+// reporting (it stays), so the type it mentions stays live too.
+type unitOnlyType struct{}

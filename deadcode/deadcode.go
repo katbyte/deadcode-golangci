@@ -38,7 +38,8 @@ const doc = `report unreachable functions determined by whole-program rapid type
 
 Wraps golang.org/x/tools/cmd/deadcode: the program is loaded in full, and any
 source-level function not reachable from a main package's main or init function
-is reported. Each report carries a suggested fix deleting the declaration.`
+is reported. With types enabled, named types referenced by no surviving declaration
+are reported too. Each report carries a suggested fix deleting the declaration.`
 
 // Config configures the whole-program scan; the zero value scans "./..." from
 // the current directory, matching how golangci-lint is normally invoked.
@@ -58,6 +59,13 @@ type Config struct {
 	// removes a file's last function. Package documentation files and files holding
 	// //go:generate directives are never reported.
 	EmptyFiles bool
+	// Types reports package-level named types (structs, interfaces, aliases, ...)
+	// that no surviving declaration references: liveness is seeded from every
+	// function not reported dead and every package-level var and const, then
+	// propagated through the types they mention (struct fields, embedded types,
+	// signatures, type arguments). Types referenced only by dead functions or only
+	// by other dead types are dead too, and are reported in the same pass.
+	Types bool
 }
 
 // NewAnalyzer returns a deadcode analyzer whose whole-program scan uses cfg.
@@ -88,6 +96,7 @@ var Analyzer = func() *analysis.Analyzer {
 	a.Flags.StringVar(&cfg.Tags, "buildtags", "", "comma-separated list of extra build `tags` for the whole-program scan")
 	a.Flags.BoolVar(&cfg.Generated, "generated", false, "report dead functions declared in generated Go files")
 	a.Flags.BoolVar(&cfg.EmptyFiles, "empty-files", false, "report files containing no declarations (dead code that fixes cannot delete)")
+	a.Flags.BoolVar(&cfg.Types, "types", false, "report package-level named types referenced by no surviving declaration")
 	return a
 }()
 
@@ -101,9 +110,10 @@ type position struct {
 type detector struct {
 	cfg         *Config
 	once        sync.Once
-	err         error       // whole-program scan failure, reported by one pass only
-	errReported atomic.Bool // whether a pass has reported err yet
-	dead        map[position]string
+	err         error               // whole-program scan failure, reported by one pass only
+	errReported atomic.Bool         // whether a pass has reported err yet
+	dead        map[position]string // dead functions, keyed by the position of their name
+	deadTypes   map[position]string // dead named types, keyed by the position of their name
 }
 
 func (d *detector) run(pass *analysis.Pass) (any, error) {
@@ -141,6 +151,9 @@ func (d *detector) run(pass *analysis.Pass) (any, error) {
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok {
+				if genDecl, ok := decl.(*ast.GenDecl); ok && genDecl.Tok == token.TYPE {
+					d.reportDeadTypes(pass, genDecl)
+				}
 				continue
 			}
 
@@ -169,6 +182,73 @@ func (d *detector) run(pass *analysis.Pass) (any, error) {
 	}
 
 	return nil, nil
+}
+
+// reportDeadTypes reports the dead types declared by a type declaration. When
+// every type in a parenthesised group is dead the fix on the first one deletes the
+// whole declaration (the others carry no fix, so edits never overlap); otherwise
+// each fix deletes just its own spec, doc and trailing line comment included.
+func (d *detector) reportDeadTypes(pass *analysis.Pass, decl *ast.GenDecl) {
+	if len(d.deadTypes) == 0 {
+		return
+	}
+	specs := make([]*ast.TypeSpec, 0, len(decl.Specs))
+	deadCount := 0
+	for _, spec := range decl.Specs {
+		ts, ok := spec.(*ast.TypeSpec)
+		if !ok {
+			continue
+		}
+		specs = append(specs, ts)
+		posn := pass.Fset.Position(ts.Name.Pos())
+		if _, isDead := d.deadTypes[position{posn.Filename, posn.Line, posn.Column}]; isDead {
+			deadCount++
+		}
+	}
+	if deadCount == 0 {
+		return
+	}
+	wholeDecl := deadCount == len(specs)
+
+	for _, ts := range specs {
+		posn := pass.Fset.Position(ts.Name.Pos())
+		name, isDead := d.deadTypes[position{posn.Filename, posn.Line, posn.Column}]
+		if !isDead {
+			continue
+		}
+
+		diag := analysis.Diagnostic{
+			Pos:     ts.Name.Pos(),
+			End:     ts.Name.End(),
+			Message: "unused type: " + name,
+		}
+		switch {
+		case wholeDecl && ts == specs[0]:
+			start := decl.Pos()
+			if decl.Doc != nil {
+				start = decl.Doc.Pos()
+			}
+			diag.SuggestedFixes = []analysis.SuggestedFix{{
+				Message:   "Remove unused type " + name,
+				TextEdits: []analysis.TextEdit{{Pos: start, End: decl.End()}},
+			}}
+		case wholeDecl:
+			// deleted along with the group by the first type's fix
+		default:
+			start, end := ts.Pos(), ts.End()
+			if ts.Doc != nil {
+				start = ts.Doc.Pos()
+			}
+			if ts.Comment != nil {
+				end = ts.Comment.End()
+			}
+			diag.SuggestedFixes = []analysis.SuggestedFix{{
+				Message:   "Remove unused type " + name,
+				TextEdits: []analysis.TextEdit{{Pos: start, End: end}},
+			}}
+		}
+		pass.Report(diag)
+	}
 }
 
 // scan runs the whole-program analysis of cmd/deadcode: load the complete
@@ -396,16 +476,124 @@ func (d *detector) scan() {
 		d.dead[key] = prettyName(sf.fn)
 	}
 
+	if d.cfg.Types {
+		d.scanTypes(initial, generated, rootFuncs != nil)
+	}
+
 	// warn fix runs that one pass is not enough: the scan is a snapshot, and deleting a
 	// dead function can make the functions only it called newly dead. There is no
 	// analyzer API to know fixes will be applied (the driver does that afterwards), so
 	// sniff the command line (golangci-lint run --fix / standalone -fix).
-	if len(d.dead) > 0 && slices.ContainsFunc(os.Args[1:], func(arg string) bool {
+	if len(d.dead)+len(d.deadTypes) > 0 && slices.ContainsFunc(os.Args[1:], func(arg string) bool {
 		return arg == "--fix" || arg == "-fix" || arg == "--fix=true" || arg == "-fix=true"
 	}) {
 		fmt.Fprintf(os.Stderr,
-			"deadcode: removing %d unreachable functions - removals cascade (deleting a function can make its callees newly dead), so rerun the fix until it reports nothing, then delete any test files still referencing removed functions\n",
-			len(d.dead))
+			"deadcode: removing %d unreachable functions and %d unused types - removals cascade (deleting a function can make its callees newly dead), so rerun the fix until it reports nothing, then delete any test files still referencing removed declarations\n",
+			len(d.dead), len(d.deadTypes))
+	}
+}
+
+// typeDecl is a package-level named type declared in one of the module's packages.
+type typeDecl struct {
+	spec       *ast.TypeSpec
+	info       *types.Info
+	file       string
+	inTestFile bool
+}
+
+// astWalk pairs a syntax node with the type information that resolves its identifiers.
+type astWalk struct {
+	node ast.Node
+	info *types.Info
+}
+
+// scanTypes computes the dead package-level named types of the initial packages.
+// A type is live when a surviving declaration mentions it: liveness is seeded from
+// every function not reported dead (reachable, or exempt like test-file and
+// generated-file functions, which the fix leaves in place) and from every
+// package-level var and const (their initialisers run at package init, and
+// interface-satisfaction assertions declare intent), then propagated through each
+// live type's own declaration. Everything else is dead — including types
+// referenced only by dead functions or only by other dead types, so a whole dead
+// cluster is reported and removed in one pass. Declarations are keyed by position
+// so a type seen in several package variants (with tests loaded) counts once.
+func (d *detector) scanTypes(initial []*packages.Package, generated map[string]bool, testFilesExempt bool) {
+	fset := initial[0].Fset // one FileSet is shared by every package of a Load call
+	key := func(pos token.Pos) position {
+		posn := fset.Position(pos)
+		return position{posn.Filename, posn.Line, posn.Column}
+	}
+
+	decls := make(map[position]typeDecl)
+	var work []astWalk
+	for _, p := range initial {
+		for _, file := range p.Syntax {
+			filename := fset.File(file.Pos()).Name()
+			inTestFile := strings.HasSuffix(filename, "_test.go")
+			for _, decl := range file.Decls {
+				switch decl := decl.(type) {
+				case *ast.FuncDecl:
+					if _, isDead := d.dead[key(decl.Name.Pos())]; !isDead {
+						work = append(work, astWalk{decl, p.TypesInfo})
+					}
+				case *ast.GenDecl:
+					switch decl.Tok {
+					case token.VAR, token.CONST:
+						work = append(work, astWalk{decl, p.TypesInfo})
+					case token.TYPE:
+						for _, spec := range decl.Specs {
+							if ts, ok := spec.(*ast.TypeSpec); ok {
+								k := key(ts.Name.Pos())
+								if _, seen := decls[k]; !seen {
+									decls[k] = typeDecl{ts, p.TypesInfo, filename, inTestFile}
+								}
+							}
+						}
+					default:
+					}
+				}
+			}
+		}
+	}
+
+	live := make(map[position]bool)
+	for len(work) > 0 {
+		item := work[len(work)-1]
+		work = work[:len(work)-1]
+		ast.Inspect(item.node, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			// Uses resolves every mention of a named type, embedded fields included
+			obj, ok := item.info.Uses[id].(*types.TypeName)
+			if !ok {
+				return true
+			}
+			k := key(obj.Pos())
+			if live[k] {
+				return true
+			}
+			live[k] = true
+			if td, ok := decls[k]; ok {
+				work = append(work, astWalk{td.spec, td.info})
+			}
+			return true
+		})
+	}
+
+	d.deadTypes = make(map[position]string)
+	for k, td := range decls {
+		if live[k] {
+			continue
+		}
+		if generated[td.file] && !d.cfg.Generated {
+			continue
+		}
+		if testFilesExempt && td.inTestFile {
+			continue
+		}
+		d.deadTypes[k] = td.spec.Name.Name
 	}
 }
 

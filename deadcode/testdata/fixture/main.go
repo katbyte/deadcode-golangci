@@ -7,12 +7,15 @@ func main() {
 	lib.Used()
 	var s speaker = thing{}
 	s.speak()
+	_ = container{}
+	_ = list[int]{}
+	_ = groupLive{}
 }
 
 func used() {}
 
 // unusedTopLevel is never called and should be reported dead.
-func unusedTopLevel() {}
+func unusedTopLevel() { _ = deadOnlyType{} }
 
 // deadChainA and deadChainB call each other, so each has a caller — but the
 // cycle is unreachable from main, which only whole-program analysis can see.
@@ -66,3 +69,41 @@ type gadget struct{}
 func (gadget) deadHelper() {}
 
 var _ any = gadget{}
+
+// container is used by main; embedded is referenced only as its embedded field,
+// which must count as a use (types option).
+type container struct{ embedded }
+
+type embedded struct{}
+
+// list is used by main as list[int]; the generic declaration must be live.
+type list[T any] struct{ items []T }
+
+// unusedGeneric is never instantiated: dead type.
+type unusedGeneric[T any] struct{ item T }
+
+// unusedStruct is referenced by nothing; unusedInner only by unusedStruct, so both
+// are dead and reported in the same pass (type liveness cascades).
+type unusedStruct struct{ inner unusedInner }
+
+type unusedInner struct{}
+
+// deadOnlyType is referenced only by the dead unusedTopLevel: dead type.
+type deadOnlyType struct{}
+
+// deadAlias is an unused alias: dead type.
+type deadAlias = int
+
+// groupDeadA and groupDeadB are both dead, so the fix on groupDeadA deletes the
+// whole group and groupDeadB carries no fix.
+type (
+	groupDeadA struct{}
+	groupDeadB struct{}
+)
+
+// groupLive is used by main; groupDeadC is dead, so its fix deletes just its spec.
+type (
+	groupLive struct{}
+	// groupDeadC has a doc comment the fix must delete too.
+	groupDeadC struct{} // and a line comment
+)

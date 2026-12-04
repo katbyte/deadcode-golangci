@@ -3,3 +3,5 @@
 package lib
 
 func genDead() {}
+
+type genDeadType struct{}

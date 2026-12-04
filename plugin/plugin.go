@@ -24,6 +24,7 @@ func init() {
 //	  tags: ""                     # extra build tags for the whole-program scan
 //	  generated: false             # report dead functions declared in generated Go files
 //	  empty-files: false           # report files containing no declarations (dead code that --fix cannot delete)
+//	  types: false                 # report package-level named types referenced by no surviving declaration
 type Settings struct {
 	Patterns             []string `json:"patterns"`
 	Test                 bool     `json:"test"`
@@ -31,6 +32,7 @@ type Settings struct {
 	Tags                 string   `json:"tags"`
 	Generated            bool     `json:"generated"`
 	EmptyFiles           bool     `json:"empty-files"`
+	Types                bool     `json:"types"`
 }
 
 func New(settings any) (register.LinterPlugin, error) {
@@ -55,6 +57,7 @@ func (p *Plugin) BuildAnalyzers() ([]*analysis.Analyzer, error) {
 			Tags:                 p.settings.Tags,
 			Generated:            p.settings.Generated,
 			EmptyFiles:           p.settings.EmptyFiles,
+			Types:                p.settings.Types,
 		}),
 	}, nil
 }
