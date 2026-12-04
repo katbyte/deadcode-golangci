@@ -1,6 +1,6 @@
 module github.com/katbyte/deadcode-golangci
 
-go 1.26
+go 1.26.11
 
 require (
 	github.com/golangci/plugin-module-register v0.1.2
