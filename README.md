@@ -1,12 +1,13 @@
 # deadcode-golangci
 
 [![GitHub release](https://img.shields.io/github/v/release/katbyte/deadcode-golangci?color=blueviolet)](https://github.com/katbyte/deadcode-golangci/releases/latest)
-![test](https://github.com/katbyte/deadcode-golangci/actions/workflows/test.yaml/badge.svg)
-![lint](https://github.com/katbyte/deadcode-golangci/actions/workflows/lint.yaml/badge.svg)
-![govulncheck](https://github.com/katbyte/deadcode-golangci/actions/workflows/govulncheck.yaml/badge.svg)
-![CodeQL](https://github.com/katbyte/deadcode-golangci/actions/workflows/codeql-analysis.yml/badge.svg)
-[![Go Version](https://img.shields.io/github/go-mod/go-version/katbyte/deadcode-golangci?color=00ADD8)](https://github.com/katbyte/deadcode-golangci/blob/main/go.mod)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/katbyte/deadcode-golangci?label=go&color=00ADD8)](https://github.com/katbyte/deadcode-golangci/blob/main/go.mod)
 [![License](https://img.shields.io/github/license/katbyte/deadcode-golangci?color=blue)](https://github.com/katbyte/deadcode-golangci/blob/main/LICENSE)
+![build](https://github.com/katbyte/deadcode-golangci/actions/workflows/build.yaml/badge.svg)
+![tests](https://github.com/katbyte/deadcode-golangci/actions/workflows/pr-tests.yaml/badge.svg)
+![lint](https://github.com/katbyte/deadcode-golangci/actions/workflows/pr-golangci-lint.yaml/badge.svg)
+![CodeQL](https://github.com/katbyte/deadcode-golangci/actions/workflows/codeql-analysis.yml/badge.svg)
+[![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/katbyte/deadcode-golangci/badges/coverage.json)](https://github.com/katbyte/deadcode-golangci/actions/workflows/coverage.yaml)
 
 A [golangci-lint](https://golangci-lint.run/) module plugin wrapping [`golang.org/x/tools/cmd/deadcode`](https://pkg.go.dev/golang.org/x/tools/cmd/deadcode)'s whole-program dead code detection, plus what upstream doesn't have: **suggested fixes**, so `golangci-lint run --fix` (or the standalone binary's `-fix`) deletes the dead declarations for you.
 

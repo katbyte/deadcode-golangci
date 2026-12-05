@@ -1,5 +1,13 @@
-# scratch artifacts from building a custom golangci-lint locally or in CI
-.custom-gcl.yml
-custom-gcl
-
+.claude/
+.DS_Store
 .idea/
+dist/
+/deadcode-golangci
+*.test
+*.out
+.coverage/
+.tools/bin/
+.tools/venv/
+# scratch artifacts from building a custom golangci-lint by hand in the repo root
+/.custom-gcl.yml
+/custom-gcl

@@ -63,7 +63,7 @@ func (p *Plugin) BuildAnalyzers() ([]*analysis.Analyzer, error) {
 	}, nil
 }
 
-func (p *Plugin) GetLoadMode() string {
+func (*Plugin) GetLoadMode() string {
 	// the per-package passes only match declaration positions against the scan's
 	// results; the whole-program scan does its own (type-checked) load
 	return register.LoadModeSyntax

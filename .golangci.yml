@@ -1,7 +1,12 @@
+# NOTE: this config enables the deadcode module plugin - this repo's own linter runs on its own
+# code - which only exists in the custom-built binary produced by make
+# (.tools/bin/golangci-with-modules, config in .tools/.custom-gcl.yml). Run lints via
+# 'make lint', not stock golangci-lint.
 version: "2"
 
 run:
   timeout: 60m
+  modules-download-mode: vendor
 
 issues:
   max-issues-per-linter: 0
@@ -15,6 +20,7 @@ linters:
     - bodyclose # checks whether HTTP response bodies are closed
     - canonicalheader # checks that net/http.Header keys use canonical form (e.g. Content-Type)
     - copyloopvar # detects range loop variables that are overwritten in the loop body
+    - deadcode # this repo's own linter: whole-program dead code
     - decorder # check declaration order and count of types, constants, variables and functions.
     - durationcheck # check for common mistakes when working with time.Duration
     - dupword # check for duplicated words in comments
@@ -46,6 +52,7 @@ linters:
     - paralleltest # detects missing usage of t.Parallel() method in your Go test.
     - reassign # checks that package variables are not reassigned.
     - recvcheck # checks methods on a type don't mix pointer and value receivers
+    - revive # golint's successor; every rule on, minus the ones switched off below
     - tagalign #  checks struct tags that do not align with the specified column in struct definitions.
     - thelper # detects test helpers missing a t.Helper() call
     - tparallel # Tparallel detects inappropriate usage of t.Parallel() method in your Go test codes.
@@ -71,6 +78,13 @@ linters:
           - govet
 
   settings:
+    custom:
+      deadcode:
+        type: module
+        settings:
+          test: true # the plugin package is only reached from golangci-lint and from its own tests
+          types: true
+          empty-files: true
     errcheck:
       check-type-assertions: true # unchecked x.(T) assertions panic on mismatch
       exclude-functions:
@@ -85,6 +99,23 @@ linters:
           sizeThreshold: 512
         hugeParam:
           sizeThreshold: 512
+    revive:
+      enable-all-rules: true
+      rules:
+        - {name: line-length-limit, disabled: true}        # no line length limit here, no matter how unwieldy
+        - {name: add-constant, disabled: true}             # goconst-on-steroids; repeated literals in tables and messages are by design
+        - {name: exported, disabled: true}                 # doc comments on every exported symbol is more ceremony than needed
+        - {name: cognitive-complexity, disabled: true}     # no complexity metric gates, matching the absence of gocyclo/funlen
+        - {name: cyclomatic, disabled: true}               # same as cognitive-complexity
+        - {name: function-result-limit, disabled: true}    # return-count cap; another metric gate
+        - {name: function-length, disabled: true}          # function-size cap; another metric gate
+        - {name: argument-limit, disabled: true}           # param-count cap; another metric gate
+        - {name: max-control-nesting, disabled: true}      # nesting-depth cap; another metric gate
+        - {name: max-public-structs, disabled: true}       # struct-count cap; another metric gate
+        - {name: enforce-switch-style, disabled: true}     # empty defaults would silence the stronger exhaustive check
+        - {name: flag-parameter, disabled: true}           # bool options plumbed from analyzer flags are the design
+        - {name: unhandled-error, disabled: true}          # errcheck covers this with sane defaults and nolint support
+        - {name: unchecked-type-assertion, arguments: [{accept-ignored-assertion-result: true}]} # `fn, _ := obj.(*types.Func)` is the idiom for "nil unless it is one"
     govet:
       enable-all: true # includes nilness and other checks off by default
       disable:
@@ -103,7 +134,7 @@ linters:
     tagalign:
       sort: true
     predeclared:
-      ignore: ["new","min","max"] # should we use newer, minimum, and maximum instead?
+      ignore: ["new", "min", "max"] # should we use newer, minimum, and maximum instead?
 
 formatters:
   enable:

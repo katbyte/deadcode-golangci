@@ -9,11 +9,28 @@
 package main
 
 import (
+	"fmt"
+	"os"
+
 	"golang.org/x/tools/go/analysis/singlechecker"
 
 	"github.com/katbyte/deadcode-golangci/deadcode"
+	"github.com/katbyte/deadcode-golangci/version"
 )
 
 func main() {
+	// singlechecker owns the CLI, so handle `deadcode-golangci version` before it takes over
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		v := version.Version
+		if v == "" {
+			v = "dev"
+		}
+		if version.GitCommit != "" {
+			v += " (" + version.GitCommit + ")"
+		}
+		fmt.Println("deadcode-golangci " + v)
+		return
+	}
+
 	singlechecker.Main(deadcode.Analyzer)
 }
