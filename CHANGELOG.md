@@ -1,9 +1,10 @@
-## v0.1.0 (unreleased)
+## v0.1.0 (2026-12-05)
 
-- golangci-lint module plugin and standalone binary wrapping `golang.org/x/tools/cmd/deadcode`'s whole-program RTA dead code detection
-- suggested fixes: `--fix` deletes dead declarations (doc comments included)
-- `patterns`, `test`, `tags` and `generated` settings mirroring the upstream flags
-- `treat-functions-as-used`: regex of function names treated as extra entry points (e.g. `^TestAcc`) without rooting the test harness itself
-- `empty-files`: report files containing no declarations (dead code `--fix` cannot delete)
-- `types`: report package-level named types referenced by no surviving declaration (structs, interfaces, aliases stranded by dead functions, or dead clusters of types), with fixes; reported in the same pass as the functions that stranded them
-- methods required by interface-satisfaction assertions (`var _ I = T{}`) are kept live so fixes never break compilation
+- golangci-lint module plugin and standalone binary that find dead code across the whole program, wrapping `golang.org/x/tools/cmd/deadcode`
+- suggested fixes: `--fix` deletes dead declarations, doc comments included
+- `patterns`, `test`, `tags` and `generated` settings mirroring the upstream flags, except `generated` defaults to true
+- `treat-functions-as-used`: regex of function names treated as entry points (e.g. `^TestAcc`); other tests are kept when any code they touch is used, and removed along with code only they cover
+- `types`: also report package-level types that nothing left standing mentions
+- `empty-files`: report files with no declarations; a `--fix` run deletes them, along with files whose every declaration is dead
+- an interface check (`var _ I = T{}`) is not a use: a type used only by its own check is reported, together with the check and the methods it asks for
+- `//nolint:deadcode` keeps a declaration and counts it as used, so what it needs and the tests covering it stay

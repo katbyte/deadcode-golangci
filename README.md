@@ -56,9 +56,10 @@ Three things to know (a fix run also prints a reminder to stderr when it removes
 
 - **Removal cascades.** Deleting a dead function can make the functions only it called newly dead — the scan is a snapshot, so rerun until clean.
 - **Imports may be orphaned.** A deleted function's imports are not removed; run `goimports` (or let golangci-lint's `goimports` formatter fix it in the same run).
-- **Test files are never fixed.** With `treat-functions-as-used`, functions in `_test.go` files are exempt from reporting, so a unit test exercising a removed function survives and breaks `go test` — delete such tests together with their function (`go build ./...` stays green either way).
+- **Tests go with the code they cover.** With `treat-functions-as-used`, a test the regex does not match is kept when any of the code it touches is used, and everything else it needs is kept for it. A test that only covers dead code is reported and removed with that code, so what a fix leaves behind still compiles, tests included. Without the setting (and without `test: true`) tests are not loaded at all: a test of removed code is left behind and breaks `go test`.
 - **Types are reported separately.** Functions are the only thing RTA reasons about, so a type left behind once its last user is deleted is not reported unless `types: true` is set — see "Removing Dead Types" below.
-- **Empty files are dead code.** With `empty-files: true`, a file with no declarations is reported until deleted by hand — whether it was checked in empty or is the husk (comments + package clause) left behind after `--fix` removed its last function, since fixes cannot delete files. It fires regardless of the `generated` setting (which only gates dead functions *inside* generated files): if a deleted empty file was generated, the next `go generate` recreates it and the report returns — that's the cue to delete the `//go:generate` directive producing it instead. Package documentation files (doc comment on the package clause) and files holding `//go:generate` directives (which have no declarations by design) are exempt.
+- **An interface check is not a use.** A type whose only mention is its own `var _ I = T{}` is dead: the check and the methods it asks for are reported and removed together, and the type itself with `types: true`. Once anything else uses the type, the check stays and those methods are kept. A check that is never reported (in a generated file with `generated: false`) counts as a use.
+- **Empty files are dead code.** With `empty-files: true`, a file with no declarations is reported, and a `--fix` run deletes it from disk. A fix run also deletes a file whose every declaration is dead, instead of emptying it and leaving the shell (comments + package clause + imports) behind; each deletion is printed to stderr. It applies regardless of the `generated` setting: if a deleted file was generated, the next `go generate` recreates it — that's the cue to delete the `//go:generate` directive producing it instead. Files left alone: package documentation (doc comment on the package clause), files holding `//go:generate` directives, and files importing a package only for its side effects.
 
 ## Removing Dead Types
 
@@ -69,9 +70,9 @@ settings:
   types: true
 ```
 
-A package-level named type is dead when no surviving declaration mentions it. Liveness is seeded from every function *not* reported dead — reachable ones, and exempt ones the fix leaves alone such as test-file, generated-file and marker-method functions — plus every package-level `var` and `const` (their initialisers run at package init, and `var _ I = T{}` assertions declare intent), then propagated through each live type's own declaration: struct fields, embedded types, interface method signatures, type arguments, alias targets. Everything else is reported with a fix deleting the declaration, doc comment included. Because liveness is computed from what will remain, a type referenced only by dead functions is reported in the *same* pass as those functions, and so is a whole cluster of types that only reference each other — no extra fix rounds for the type cascade. Local types, struct fields, vars and consts are not covered; `unused` handles those.
+A package-level named type is dead when no surviving declaration mentions it. Liveness is seeded from every function *not* reported dead — reachable ones, and exempt ones the fix leaves alone such as test-file, generated-file and marker-method functions — plus every package-level `var` and `const` (their initialisers run at package init) except interface checks reported dead, then propagated through each live type's own declaration: struct fields, embedded types, interface method signatures, type arguments, alias targets. Everything else is reported with a fix deleting the declaration, doc comment included. Because liveness is computed from what will remain, a type referenced only by dead functions is reported in the *same* pass as those functions, and so is a whole cluster of types that only reference each other — no extra fix rounds for the type cascade. Local types, struct fields, vars and consts are not covered; `unused` handles those.
 
-Two details about fixes: when every type in a parenthesised `type ( ... )` group is dead, the fix on the first one deletes the whole group and the others carry no fix (edits never overlap); in a partly live group each dead type loses just its own spec. As with functions, `generated` gates reporting inside generated files, test files are exempt under `treat-functions-as-used`, and `//nolint:deadcode` on the `type` line (or the spec's line inside a group) silences a report — though a type kept that way can still lose the functions it depends on, exactly like a `nolint`ed function whose callees are dead.
+Two details about fixes: when every type in a parenthesised `type ( ... )` group is dead, the fix on the first one deletes the whole group and the others carry no fix (edits never overlap); in a partly live group each dead type loses just its own spec. As with functions, `generated` gates reporting inside generated files, and `//nolint:deadcode` on the `type` line (or the spec's line inside a group) keeps the type and whatever its declaration mentions.
 
 ## Settings
 
@@ -86,20 +87,20 @@ linters:
           test: false          # include test packages and executables as entry points
           treat-functions-as-used: ""  # regex of function names treated as used, i.e. extra entry points (e.g. ^TestAcc)
           tags: ""             # extra build tags for the whole-program scan
-          generated: false     # report dead functions declared in generated Go files
-          empty-files: false   # report files containing no declarations (dead code that --fix cannot delete)
+          generated: true      # report dead code declared in generated Go files
+          empty-files: false   # report files containing no declarations, and let --fix delete files left with no code
           types: false         # report package-level named types referenced by no surviving declaration
 ```
 
 `patterns` defaults to `./...` relative to the directory golangci-lint runs from, which is right for a module linted from its root. The scan needs program entry points: if the patterns contain no `main` package (a pure library), the linter fails with an explanatory error — set `test: true` to use test executables as entry points instead, which treats anything reachable from the module's tests as live.
 
-`test`, `tags` and `generated` correspond to `cmd/deadcode`'s `-test`, `-tags` and `-generated` flags. Upstream's `-filter` is unnecessary here: reports are inherently limited to the packages golangci-lint is linting.
+`test`, `tags` and `generated` correspond to `cmd/deadcode`'s `-test`, `-tags` and `-generated` flags, except that `generated` is on by default: dead generated code is reported, and regenerating afterwards shows what the generator still produces. Set `generated: false` to leave generated files alone. golangci-lint hides reports in generated files on its own, so pair the two: either turn its filter off (`linters.exclusions.generated: disable`) or set `generated: false` here. Left mismatched, `--fix` can delete hand-written code that a generated file it skipped still needs. Upstream's `-filter` is unnecessary here: reports are inherently limited to the packages golangci-lint is linting.
 
-`empty-files` (no upstream equivalent) reports files containing no declarations as dead code — see "Empty files are dead code" above. Recommended alongside `--fix`, which is what leaves such files behind.
+`empty-files` (no upstream equivalent) reports files containing no declarations as dead code, and lets `--fix` delete files left with no code — see "Empty files are dead code" above. Recommended alongside `--fix`, which otherwise leaves such files behind.
 
 `types` (no upstream equivalent) also reports package-level named types no surviving declaration references — see "Removing Dead Types" above.
 
-`treat-functions-as-used` treats functions whose name matches a regex as used — note this makes them *entry points*, not a suppression list: the matched functions and everything they transitively call become live (e.g. `^TestAcc` for terraform provider acceptance tests). Test packages are loaded, but unlike `test: true` the test harness itself is not a root: production code kept alive only by its own unit tests is still reported dead. In this mode functions declared in `_test.go` files are exempt from reporting — they are roots or harness scaffolding for `go test`, not dead code.
+`treat-functions-as-used` treats functions whose name matches a regex as used — note this makes them *entry points*, not a suppression list: the matched functions and everything they transitively call become live (e.g. `^TestAcc` for terraform provider acceptance tests). Test packages are loaded, but unlike `test: true` the test harness itself is not a root: production code kept alive only by its own unit tests is still reported dead, and those tests are reported with it. A test that also touches live code is kept, with everything it needs — see "Tests go with the code they cover" above. Dead helpers and types in `_test.go` files are reported like any other. If golangci-lint is set to skip test files, the tests are not removed and `go test` breaks.
 
 ## Standalone Binary
 
@@ -119,4 +120,4 @@ Its analyzer flags are `-patterns`, `-roots-test`, `-treat-functions-as-used`, `
 
 ## Ignoring Reports
 
-golangci-lint's `//nolint:deadcode` comment directive works as usual, on the `func` or `type` declaration line.
+A `//nolint:deadcode` comment on the `func`, `type` or interface check line, or in the declaration's doc comment, keeps that declaration. Combined lists such as `//nolint:staticcheck,deadcode` and a bare `//nolint` work too, and the standalone binary honours them as well as golangci-lint. A kept declaration counts as used: what it calls or mentions stays, and so do the tests covering it.

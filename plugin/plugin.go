@@ -20,17 +20,17 @@ func init() {
 //	settings:
 //	  patterns: ["./..."]          # package patterns containing the program entry points
 //	  test: false                  # include test packages and executables as entry points
-//	  treat-functions-as-used: ""  # regex of function names treated as used, i.e. extra entry points (e.g. ^TestAcc); implies loading test packages, and functions declared in _test.go files are then exempt from reporting
+//	  treat-functions-as-used: ""  # regex of function names treated as used, i.e. extra entry points (e.g. ^TestAcc); implies loading test packages; other tests are kept when any code they touch is used, and reported when they only cover dead code
 //	  tags: ""                     # extra build tags for the whole-program scan
-//	  generated: false             # report dead functions declared in generated Go files
-//	  empty-files: false           # report files containing no declarations (dead code that --fix cannot delete)
+//	  generated: true              # report dead code declared in generated Go files
+//	  empty-files: false           # report files containing no declarations, and let --fix delete files left with no code
 //	  types: false                 # report package-level named types referenced by no surviving declaration
 type Settings struct {
 	Patterns             []string `json:"patterns"`
 	Test                 bool     `json:"test"`
 	TreatFunctionsAsUsed string   `json:"treat-functions-as-used"`
 	Tags                 string   `json:"tags"`
-	Generated            bool     `json:"generated"`
+	Generated            *bool    `json:"generated"`
 	EmptyFiles           bool     `json:"empty-files"`
 	Types                bool     `json:"types"`
 }
@@ -55,9 +55,10 @@ func (p *Plugin) BuildAnalyzers() ([]*analysis.Analyzer, error) {
 			Test:                 p.settings.Test,
 			TreatFunctionsAsUsed: p.settings.TreatFunctionsAsUsed,
 			Tags:                 p.settings.Tags,
-			Generated:            p.settings.Generated,
+			SkipGenerated:        p.settings.Generated != nil && !*p.settings.Generated,
 			EmptyFiles:           p.settings.EmptyFiles,
 			Types:                p.settings.Types,
+			ReportKept:           true, // golangci-lint hides these itself, and needs to see them to know a nolint comment is doing something
 		}),
 	}, nil
 }

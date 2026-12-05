@@ -15,10 +15,15 @@ import (
 	"github.com/katbyte/deadcode-golangci/deadcode"
 )
 
+// accTests is the treat-functions-as-used regex the tests use: acceptance tests are entry points, other tests are weighed.
+const accTests = "^TestAcc"
+
 // collect runs the analyzer over every package of the testdata fixture module,
 // driving the per-package passes by hand (the analyzer only needs Files, Fset and
 // Report), and returns the reported diagnostics keyed by dead function name, dead
-// type name (prefixed "type ") or, for empty-file reports, file name.
+// type name (prefixed "type "), the type of a dead interface check (prefixed "check "),
+// the name of a test that only covers dead code (prefixed "test ") or, for empty-file
+// reports, file name.
 func collect(t *testing.T, cfg *deadcode.Config, loadTests bool) (map[string]analysis.Diagnostic, *token.FileSet) {
 	t.Helper()
 
@@ -26,6 +31,13 @@ func collect(t *testing.T, cfg *deadcode.Config, loadTests bool) (map[string]ana
 	if err != nil {
 		t.Fatal(err)
 	}
+	return collectIn(t, dir, cfg, loadTests)
+}
+
+// collectIn is collect over the copy of the fixture in dir.
+func collectIn(t *testing.T, dir string, cfg *deadcode.Config, loadTests bool) (map[string]analysis.Diagnostic, *token.FileSet) {
+	t.Helper()
+
 	cfg.Dir = dir
 	a := deadcode.NewAnalyzer(cfg)
 
@@ -51,6 +63,10 @@ func collect(t *testing.T, cfg *deadcode.Config, loadTests bool) (map[string]ana
 				if !ok {
 					if typeName, isType := strings.CutPrefix(d.Message, "unused type: "); isType {
 						name = "type " + typeName
+					} else if typeName, isCheck := strings.CutPrefix(d.Message, "unused interface check: "); isCheck {
+						name = "check " + typeName
+					} else if testName, isTest := strings.CutPrefix(d.Message, "test only covers dead code: "); isTest {
+						name = "test " + testName
 					} else {
 						// file-level reports (husks) key by file name
 						name = filepath.Base(p.Fset.Position(d.Pos).Filename)
@@ -73,18 +89,20 @@ func TestDeadcode(t *testing.T) {
 
 	// husk.go and generated_husk.go have no declarations, reported via empty-files:
 	// true; directives.go holds a generate directive, so it is not reported. cat.purr
-	// and gadget.deadHelper are reported despite their types' interface-satisfaction
-	// assertions: only the methods an assertion's interface requires are rooted
-	want := []string{"Unused", "acceptanceHelper", "cat.purr", "deadChainA", "deadChainB", "gadget.deadHelper", "generated_husk.go", "husk.go", "initOnlyHelper", "unitOnlyHelper", "unusedTopLevel", "widget.deadMethod"}
+	// and gadget.deadHelper are reported despite their types' interface checks: only the
+	// methods a check's interface asks for are kept. cat.meow and kitten.meow are kept for
+	// the checks on their used types. stray and strayPtr are used only by their own checks,
+	// so the checks and the methods they ask for are reported
+	want := []string{"Unused", "acceptanceHelper", "cat.purr", "check stray", "check strayPtr", "deadChainA", "deadChainB", "gadget.deadHelper", "genDead", "generated_husk.go", "husk.go", "initOnlyHelper", "scaffold", "staleHelper", "stray.meow", "strayPtr.meow", "unitOnlyHelper", "unusedTopLevel", "widget.deadMethod"}
 	names := slices.Sorted(maps.Keys(got))
 	if !slices.Equal(names, want) {
 		t.Fatalf("dead functions = %v, want %v", names, want)
 	}
 
-	// every unreachable-func report carries exactly one fix with one edit deleting the
-	// declaration; the husk-file report is unfixable by design and carries none
+	// every unreachable-func and interface-check report carries exactly one fix with one
+	// edit deleting the declaration; the husk-file report is unfixable by design and carries none
 	for name, d := range got {
-		if !strings.HasPrefix(d.Message, "unreachable func: ") {
+		if !strings.HasPrefix(d.Message, "unreachable func: ") && !strings.HasPrefix(d.Message, "unused interface check: ") {
 			if len(d.SuggestedFixes) != 0 {
 				t.Fatalf("%s: expected no fix on a non-function report, got %+v", name, d.SuggestedFixes)
 			}
@@ -109,18 +127,33 @@ func TestDeadcode(t *testing.T) {
 	if !strings.HasSuffix(deleted, "func deadChainA() { deadChainB() }") {
 		t.Fatalf("fix should delete the whole declaration, deletes:\n%s", deleted)
 	}
+
+	deletedBy := func(name string) string {
+		t.Helper()
+		edit := got[name].SuggestedFixes[0].TextEdits[0]
+		return string(src[fset.Position(edit.Pos).Offset:fset.Position(edit.End).Offset])
+	}
+
+	// a check on its own is deleted whole, doc comment included
+	if text := deletedBy("check stray"); text != "// this check is dead along with stray, and its fix deletes this comment too.\nvar _ meower = stray{}" {
+		t.Fatalf("lone check fix should delete the documented declaration, deletes:\n%q", text)
+	}
+	// a check sharing a group with a live var loses only its own line
+	if text := deletedBy("check strayPtr"); text != "_       meower = (*strayPtr)(nil)" {
+		t.Fatalf("grouped check fix should delete just its own line, deletes:\n%q", text)
+	}
 }
 
-func TestDeadcodeGenerated(t *testing.T) {
+func TestDeadcodeSkipGenerated(t *testing.T) {
 	t.Parallel()
 
-	got, _ := collect(t, &deadcode.Config{Generated: true, Types: true}, false)
+	got, _ := collect(t, &deadcode.Config{SkipGenerated: true, Types: true}, false)
 
-	if _, ok := got["genDead"]; !ok {
-		t.Fatalf("generated: true should report dead functions in generated files, got %v", slices.Sorted(maps.Keys(got)))
+	if _, ok := got["genDead"]; ok {
+		t.Fatalf("generated: false should hide dead functions in generated files, got %v", slices.Sorted(maps.Keys(got)))
 	}
-	if _, ok := got["type genDeadType"]; !ok {
-		t.Fatalf("generated: true should report dead types in generated files, got %v", slices.Sorted(maps.Keys(got)))
+	if _, ok := got["type genDeadType"]; ok {
+		t.Fatalf("generated: false should hide dead types in generated files, got %v", slices.Sorted(maps.Keys(got)))
 	}
 }
 
@@ -133,10 +166,12 @@ func TestDeadcodeTypes(t *testing.T) {
 	// by the dead unusedTopLevel, widget only by its dead method, unusedInner only by the
 	// dead unusedStruct (cascade), unitOnlyType only by a unit test that is not loaded,
 	// and marker is an interface nothing refers to (its marker method is exempt, the
-	// interface is not). Live: speaker/thing (main), cat/meower and gadget (assertions),
+	// interface is not). stray and strayPtr are used only by their own interface checks,
+	// which are reported dead and so no longer count. Live: speaker/thing, cat and gadget
+	// (main), meower (the checks that stay), kitten (cat.meow, kept for cat's check),
 	// container and embedded (embedded field), list (instantiated), groupLive, lib.Result
-	// (Used's signature); genDeadType is hidden without generated: true.
-	wantTypes := []string{"type Exported", "type deadAlias", "type deadOnlyType", "type groupDeadA", "type groupDeadB", "type groupDeadC", "type marker", "type unitOnlyType", "type unusedGeneric", "type unusedInner", "type unusedStruct", "type widget"}
+	// (Used's signature). genDeadType is in a generated file, which is reported by default.
+	wantTypes := []string{"type Exported", "type deadAlias", "type deadOnlyType", "type genDeadType", "type groupDeadA", "type groupDeadB", "type groupDeadC", "type marker", "type stray", "type strayPtr", "type unitOnlyType", "type unusedGeneric", "type unusedInner", "type unusedStruct", "type widget"}
 	var types []string
 	for name := range got {
 		if strings.HasPrefix(name, "type ") {
@@ -199,29 +234,84 @@ func TestDeadcodeTypesOff(t *testing.T) {
 func TestTreatFunctionsAsUsed(t *testing.T) {
 	t.Parallel()
 
-	got, _ := collect(t, &deadcode.Config{TreatFunctionsAsUsed: "^TestAcc", Types: true}, true)
+	got, _ := collect(t, &deadcode.Config{TreatFunctionsAsUsed: accTests, Types: true}, true)
 
-	// types: unitOnlyType is live because the unit test mentioning it is exempt from
-	// reporting and so stays; testFileType is declared in a _test.go file and exempt
-	for _, name := range []string{"type unitOnlyType", "type testFileType"} {
-		if _, ok := got[name]; ok {
-			t.Fatalf("%s should not be reported under treat-functions-as-used, got %v", name, slices.Sorted(maps.Keys(got)))
+	// types: unitOnlyType goes with TestUnitHelper, the only thing mentioning it, and
+	// testFileType is reported even though it is declared in a _test.go file
+	for _, name := range []string{"type unitOnlyType", "type testFileType", "type deadOnlyType"} {
+		if _, ok := got[name]; !ok {
+			t.Fatalf("%s should be reported under treat-functions-as-used, got %v", name, slices.Sorted(maps.Keys(got)))
 		}
-	}
-	if _, ok := got["type deadOnlyType"]; !ok {
-		t.Fatalf("dead types should still be reported under treat-functions-as-used, got %v", slices.Sorted(maps.Keys(got)))
 	}
 	maps.DeleteFunc(got, func(name string, _ analysis.Diagnostic) bool { return strings.HasPrefix(name, "type ") })
 
 	// acceptanceHelper is live via the TestAccFixture_basic root, and initOnlyHelper via
-	// the rooted package's initialiser; unitOnlyHelper stays dead because unit tests are
-	// not entry points; TestUnitHelper and deadTestHelper live in a _test.go file and are
-	// exempt from reporting. husk.go and generated_husk.go are absent: empty files are
-	// only reported with empty-files: true
-	want := []string{"Unused", "cat.purr", "deadChainA", "deadChainB", "gadget.deadHelper", "unitOnlyHelper", "unusedTopLevel", "widget.deadMethod"}
+	// the package's initialiser. TestUnitHelper and TestOrphan cover only dead code, so
+	// they are reported along with unitOnlyHelper and staleHelper. TestUsed tests live
+	// code, so it stays and scaffold is kept for it; TestNothing touches no code outside
+	// the test files and stays with its helper. deadTestHelper has no callers. husk.go and
+	// generated_husk.go are absent: empty files are only reported with empty-files: true
+	want := []string{"Unused", "cat.purr", "check stray", "check strayPtr", "deadChainA", "deadChainB", "deadTestHelper", "gadget.deadHelper", "genDead", "staleHelper", "stray.meow", "strayPtr.meow", "test TestOrphan", "test TestUnitHelper", "unitOnlyHelper", "unusedTopLevel", "widget.deadMethod"}
 	names := slices.Sorted(maps.Keys(got))
 	if !slices.Equal(names, want) {
 		t.Fatalf("dead functions = %v, want %v", names, want)
+	}
+}
+
+func TestNolintKeeps(t *testing.T) {
+	t.Parallel()
+
+	// by default the declarations a nolint comment keeps are not reported at all: the exact lists in the other tests cover that. A driver
+	// that hides such reports itself asks to see them, and gets them with no fix
+	got, _ := collect(t, &deadcode.Config{Types: true, ReportKept: true}, false)
+
+	for _, name := range []string{"keptHelper", "keptByDoc", "type keptAlias", "type keptStruct", "check keptCheck"} {
+		d, ok := got[name]
+		if !ok {
+			t.Fatalf("%s is kept by a nolint comment and should be reported with report-kept, got %v", name, slices.Sorted(maps.Keys(got)))
+		}
+		if len(d.SuggestedFixes) != 0 {
+			t.Fatalf("%s is kept by a nolint comment and should carry no fix, got %+v", name, d.SuggestedFixes)
+		}
+	}
+	// what a kept declaration needs counts as used, so it is not reported even here
+	for _, name := range []string{"keptCallee", "type keptField", "keptCheck.meow", "type keptCheck"} {
+		if _, ok := got[name]; ok {
+			t.Fatalf("%s is needed by a kept declaration and should not be reported, got %v", name, slices.Sorted(maps.Keys(got)))
+		}
+	}
+}
+
+func TestFixDeletesFiles(t *testing.T) {
+	t.Parallel()
+
+	fixture, err := filepath.Abs(filepath.Join("testdata", "fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(fixture)); err != nil {
+		t.Fatal(err)
+	}
+
+	got, fset := collectIn(t, dir, &deadcode.Config{TreatFunctionsAsUsed: accTests, EmptyFiles: true, Fix: true}, true)
+
+	// stale.go and orphan_test.go hold nothing but dead code, and the two husks hold no code at all: a fix run deletes them rather than
+	// report what is in them. directives.go holds a generate directive and main.go still has live code, so both stay
+	for file, wantGone := range map[string]bool{"stale.go": true, "orphan_test.go": true, "husk.go": true, "generated_husk.go": true, "directives.go": false, "main.go": false, "main_test.go": false} {
+		_, err := os.Stat(filepath.Join(dir, file))
+		if gone := os.IsNotExist(err); gone != wantGone {
+			t.Fatalf("%s: deleted = %v, want %v", file, gone, wantGone)
+		}
+	}
+	// nothing in a deleted file is reported as well
+	for name, d := range got {
+		if _, err := os.Stat(fset.Position(d.Pos).Filename); err != nil {
+			t.Fatalf("%s is reported in a file that was deleted, got %v", name, slices.Sorted(maps.Keys(got)))
+		}
+	}
+	if _, ok := got["test TestUnitHelper"]; !ok {
+		t.Fatalf("dead code in files that stay should still be reported, got %v", slices.Sorted(maps.Keys(got)))
 	}
 }
 
@@ -230,7 +320,7 @@ func TestTreatFunctionsAsUsedAndTest(t *testing.T) {
 
 	// test: true alongside treat-functions-as-used keeps the whole test harness as entry
 	// points, so even unit-test-only code is live
-	got, _ := collect(t, &deadcode.Config{TreatFunctionsAsUsed: "^TestAcc", Test: true}, true)
+	got, _ := collect(t, &deadcode.Config{TreatFunctionsAsUsed: accTests, Test: true}, true)
 
 	if _, ok := got["unitOnlyHelper"]; ok {
 		t.Fatalf("test: true should keep unit-test-only code live, got %v", slices.Sorted(maps.Keys(got)))

@@ -9,7 +9,7 @@ import (
 func TestBuildAnalyzers(t *testing.T) {
 	t.Parallel()
 
-	p, err := New(map[string]any{"patterns": []string{"./cmd/..."}, "test": true, "treat-functions-as-used": "^TestAcc", "tags": "integration", "generated": true, "empty-files": true, "types": true})
+	p, err := New(map[string]any{"patterns": []string{"./cmd/..."}, "test": true, "treat-functions-as-used": "^TestAcc", "tags": "integration", "generated": false, "empty-files": true, "types": true})
 	if err != nil {
 		t.Fatal(err)
 	}
