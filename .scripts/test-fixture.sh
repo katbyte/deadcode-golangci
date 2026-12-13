@@ -15,7 +15,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 # a copy of the fixture with a golangci-lint config whose deadcode settings are the first argument
 copy() {
-  cp -r "$fixture" "$tmp/$2"
+  cp -R "$fixture" "$tmp/$2"
   cat > "$tmp/$2/.golangci.yml" <<YAML
 version: "2"
 linters:
