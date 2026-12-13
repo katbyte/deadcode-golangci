@@ -1,3 +1,7 @@
+## Unreleased
+
+- **The licence is now AGPL-3.0.** Anyone who runs a changed copy for others over a network must share their changes.
+
 ## v0.1.0 (2026-12-05)
 
 - golangci-lint module plugin and standalone binary that find dead code across the whole program, wrapping `golang.org/x/tools/cmd/deadcode`
