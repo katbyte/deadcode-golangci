@@ -2,7 +2,6 @@
 
 [![GitHub release](https://img.shields.io/github/v/release/katbyte/deadcode-golangci?color=blueviolet)](https://github.com/katbyte/deadcode-golangci/releases/latest)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/katbyte/deadcode-golangci?label=go&color=00ADD8)](https://github.com/katbyte/deadcode-golangci/blob/main/go.mod)
-[![License](https://img.shields.io/github/license/katbyte/deadcode-golangci?color=blue)](https://github.com/katbyte/deadcode-golangci/blob/main/LICENSE)
 ![build](https://github.com/katbyte/deadcode-golangci/actions/workflows/build.yaml/badge.svg)
 ![tests](https://github.com/katbyte/deadcode-golangci/actions/workflows/pr-tests.yaml/badge.svg)
 ![lint](https://github.com/katbyte/deadcode-golangci/actions/workflows/pr-golangci-lint.yaml/badge.svg)
