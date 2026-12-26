@@ -71,4 +71,19 @@ for file in stale.go orphan_test.go; do
   fi
 done
 
+echo "==> kept results: a change in another package is seen without clearing golangci-lint's cache"
+copy '' kept
+# its own empty cache, so the first run starts from nothing and the next two have its results to reuse
+lint() { GOLANGCI_LINT_CACHE="$tmp/cache" "$gcl" run --allow-parallel-runners ./... > report.txt 2>&1 || true; }
+lint
+expect 'unreachable func: Unused' 1
+# a caller in the main package brings lib.Unused to life, with nothing in lib touched
+printf 'package main\n\nimport "fixture/lib"\n\nfunc init() { lib.Unused() }\n' > caller.go
+lint
+expect 'unreachable func: Unused' 0
+# and with the caller gone it is dead again
+rm caller.go
+lint
+expect 'unreachable func: Unused' 1
+
 echo "==> fixture ok"

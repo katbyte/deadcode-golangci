@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/golangci/plugin-module-register/register"
@@ -18,8 +19,29 @@ func TestBuildAnalyzers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(analyzers) != 1 || analyzers[0].Name != "deadcode" {
-		t.Fatalf("expected the single deadcode analyzer, got %v", analyzers)
+	// a second analyzer, named after what the scan found, keeps golangci-lint from reusing reports once that changes
+	if len(analyzers) != 2 || analyzers[0].Name != "deadcode" || !strings.HasPrefix(analyzers[1].Name, "deadcode_") {
+		t.Fatalf("expected the deadcode analyzer and one named after the scan, got %v", analyzers)
+	}
+}
+
+func TestListing(t *testing.T) {
+	t.Parallel()
+
+	for args, want := range map[string]bool{
+		"run":                    false,
+		"run ./...":              false,
+		"-v run --fix ./...":     false,
+		"run ./linters":          false,
+		"run linters":            false,
+		"":                       false,
+		"linters":                true,
+		"--color always linters": true,
+		"formatters --json":      true,
+	} {
+		if got := listing(strings.Fields(args)); got != want {
+			t.Errorf("listing(%q) = %v, want %v", args, got, want)
+		}
 	}
 }
 

@@ -4,6 +4,9 @@
 package plugin
 
 import (
+	"os"
+	"slices"
+
 	"github.com/golangci/plugin-module-register/register"
 	"golang.org/x/tools/go/analysis"
 
@@ -49,18 +52,29 @@ type Plugin struct {
 }
 
 func (p *Plugin) BuildAnalyzers() ([]*analysis.Analyzer, error) {
-	return []*analysis.Analyzer{
-		deadcode.NewAnalyzer(&deadcode.Config{
-			Patterns:             p.settings.Patterns,
-			Test:                 p.settings.Test,
-			TreatFunctionsAsUsed: p.settings.TreatFunctionsAsUsed,
-			Tags:                 p.settings.Tags,
-			SkipGenerated:        p.settings.Generated != nil && !*p.settings.Generated,
-			EmptyFiles:           p.settings.EmptyFiles,
-			Types:                p.settings.Types,
-			ReportKept:           true, // golangci-lint hides these itself, and needs to see them to know a nolint comment is doing something
-		}),
-	}, nil
+	cfg := &deadcode.Config{
+		Patterns:             p.settings.Patterns,
+		Test:                 p.settings.Test,
+		TreatFunctionsAsUsed: p.settings.TreatFunctionsAsUsed,
+		Tags:                 p.settings.Tags,
+		SkipGenerated:        p.settings.Generated != nil && !*p.settings.Generated,
+		EmptyFiles:           p.settings.EmptyFiles,
+		Types:                p.settings.Types,
+		ReportKept:           true, // golangci-lint hides these itself, and needs to see them to know a nolint comment is doing something
+	}
+
+	// golangci-lint builds every plugin to list its linters too, and nothing is linted then, so there is nothing to scan
+	if listing(os.Args[1:]) {
+		return []*analysis.Analyzer{deadcode.NewAnalyzer(cfg)}, nil
+	}
+
+	// golangci-lint reuses a package's reports until that package changes, but a change anywhere can make code dead or bring it back
+	return deadcode.NewCacheSafeAnalyzers(cfg), nil
+}
+
+// listing reports whether golangci-lint was asked only to list its linters or formatters, going by its command line.
+func listing(args []string) bool {
+	return !slices.Contains(args, "run") && (slices.Contains(args, "linters") || slices.Contains(args, "formatters"))
 }
 
 func (*Plugin) GetLoadMode() string {

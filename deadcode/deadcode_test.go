@@ -360,3 +360,87 @@ func TestNoMainPackages(t *testing.T) {
 		t.Fatalf("expected subsequent passes to stay quiet after the error was reported, got %v", err)
 	}
 }
+
+func TestCacheSafeAnalyzers(t *testing.T) {
+	t.Parallel()
+
+	fixture, err := filepath.Abs(filepath.Join("testdata", "fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(fixture)); err != nil {
+		t.Fatal(err)
+	}
+
+	// the second analyzer's name stands for what a scan of the copy finds
+	scan := func() string {
+		t.Helper()
+
+		analyzers := deadcode.NewCacheSafeAnalyzers(&deadcode.Config{Dir: dir, Types: true})
+		if err := analysis.Validate(analyzers); err != nil {
+			t.Fatal(err)
+		}
+		if len(analyzers) != 2 || analyzers[0].Name != "deadcode" || !strings.HasPrefix(analyzers[1].Name, "deadcode_") {
+			t.Fatalf("expected the deadcode analyzer and one named after the scan, got %v", analyzers)
+		}
+		if _, err := analyzers[1].Run(&analysis.Pass{Analyzer: analyzers[1]}); err != nil {
+			t.Fatalf("the analyzer named after the scan should do nothing, got %v", err)
+		}
+		return analyzers[1].Name
+	}
+	write := func(file, src string) {
+		t.Helper()
+
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	before := scan()
+	if again := scan(); again != before {
+		t.Fatalf("nothing changed, so the name should be the same: %s then %s", before, again)
+	}
+
+	// new code that is used changes nothing about what is dead, so reports kept under the name are still right
+	write("extra.go", "package main\n\nfunc init() {}\n")
+	if extra := scan(); extra != before {
+		t.Fatalf("the same dead code was found, so the name should be the same: %s then %s", before, extra)
+	}
+
+	// a caller in the main package brings lib.Unused to life with nothing in lib touched, so reports kept for lib are now wrong
+	write("caller.go", "package main\n\nimport \"fixture/lib\"\n\nfunc init() { lib.Unused() }\n")
+	if called := scan(); called == before {
+		t.Fatalf("lib.Unused is now called, so the name should have changed from %s", before)
+	}
+
+	// and with the caller gone it is dead again
+	if err := os.Remove(filepath.Join(dir, "caller.go")); err != nil {
+		t.Fatal(err)
+	}
+	if after := scan(); after != before {
+		t.Fatalf("the caller is gone again, so the name should be back to %s, got %s", before, after)
+	}
+}
+
+func TestCacheSafeAnalyzersScanFailure(t *testing.T) {
+	t.Parallel()
+
+	dir, err := filepath.Abs(filepath.Join("testdata", "fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := deadcode.NewCacheSafeAnalyzers(&deadcode.Config{Dir: dir, Patterns: []string{"./lib/..."}})
+	worked := deadcode.NewCacheSafeAnalyzers(&deadcode.Config{Dir: dir})
+
+	// a scan that failed found nothing, which must not pass for a scan that found nothing dead
+	if failed[1].Name == worked[1].Name {
+		t.Fatalf("a failed scan and a working one should not share the name %s", failed[1].Name)
+	}
+
+	// the failure is still reported by the first package pass
+	pass := &analysis.Pass{Analyzer: failed[0], Fset: token.NewFileSet(), Report: func(analysis.Diagnostic) {}}
+	if _, err := failed[0].Run(pass); err == nil || !strings.Contains(err.Error(), "no main packages") {
+		t.Fatalf("expected a no-main-packages error, got %v", err)
+	}
+}

@@ -16,6 +16,8 @@
 package deadcode
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -82,13 +84,21 @@ type Config struct {
 // NewAnalyzer returns a deadcode analyzer whose whole-program scan uses cfg.
 // The scan runs once per analyzer instance, on the first package pass.
 func NewAnalyzer(cfg *Config) *analysis.Analyzer {
+	return (&detector{cfg: cfg}).analyzer()
+}
+
+// NewCacheSafeAnalyzers is NewAnalyzer for a driver that keeps each package's reports and reuses them until that package changes, as
+// golangci-lint does. Whether code is dead depends on every package, so the scan runs straight away and a second analyzer, which reports
+// nothing, is named after what it found: golangci-lint files what it keeps under the analyzers' names, so a different result is a fresh start.
+func NewCacheSafeAnalyzers(cfg *Config) []*analysis.Analyzer {
 	d := &detector{cfg: cfg}
-	return &analysis.Analyzer{
-		Name: "deadcode",
-		Doc:  doc,
-		URL:  "https://github.com/katbyte/deadcode-golangci",
-		Run:  d.run,
-	}
+	d.once.Do(d.scan)
+
+	return []*analysis.Analyzer{d.analyzer(), {
+		Name: "deadcode_" + d.fingerprint(),
+		Doc:  "reports nothing: its name changes with what the deadcode scan found, so reports kept from an earlier scan are not reused",
+		Run:  func(*analysis.Pass) (any, error) { return nil, nil },
+	}}
 }
 
 // Analyzer is a ready-made instance for standalone drivers (e.g. singlechecker), configured
@@ -141,6 +151,33 @@ type detector struct {
 func posKey(fset *token.FileSet, pos token.Pos) position {
 	posn := fset.Position(pos)
 	return position{posn.Filename, posn.Line, posn.Column}
+}
+
+func (d *detector) analyzer() *analysis.Analyzer {
+	return &analysis.Analyzer{
+		Name: "deadcode",
+		Doc:  doc,
+		URL:  "https://github.com/katbyte/deadcode-golangci",
+		Run:  d.run,
+	}
+}
+
+// fingerprint is a short name for what the scan found: the same for the same findings in the same places, and different for any others.
+func (d *detector) fingerprint() string {
+	var found []string
+	if d.err != nil {
+		found = append(found, "error "+d.err.Error())
+	}
+
+	for kind, names := range map[string]map[position]string{"func": d.dead, "type": d.deadTypes, "check": d.deadChecks} {
+		for at, name := range names {
+			found = append(found, fmt.Sprintf("%s %s:%d:%d %s %t", kind, at.file, at.line, at.col, name, d.deadTests[at]))
+		}
+	}
+	slices.Sort(found)
+
+	sum := sha256.Sum256([]byte(strings.Join(found, "\n")))
+	return hex.EncodeToString(sum[:16])
 }
 
 func (d *detector) run(pass *analysis.Pass) (any, error) {

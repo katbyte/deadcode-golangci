@@ -11,7 +11,7 @@
 
 A [golangci-lint](https://golangci-lint.run/) module plugin wrapping [`golang.org/x/tools/cmd/deadcode`](https://pkg.go.dev/golang.org/x/tools/cmd/deadcode)'s whole-program dead code detection, plus what upstream doesn't have: **suggested fixes**, so `golangci-lint run --fix` (or the standalone binary's `-fix`) deletes the dead declarations for you.
 
-`cmd/deadcode` is not a per-package analyzer: it loads the complete program, builds SSA, and computes the functions reachable from every `main` package's `main` and `init` via rapid type analysis (RTA) — which is exactly why it catches what per-package linters like `unused` cannot (unreachable call cycles, exported-but-dead API, functions only called by other dead functions). To fit golangci-lint's per-package model, the analyzer performs that whole-program scan itself exactly once on first use, then each per-package pass reports the dead functions declared in its files.
+`cmd/deadcode` is not a per-package analyzer: it loads the complete program, builds SSA, and computes the functions reachable from every `main` package's `main` and `init` via rapid type analysis (RTA) — which is exactly why it catches what per-package linters like `unused` cannot (unreachable call cycles, exported-but-dead API, functions only called by other dead functions). To fit golangci-lint's per-package model, the analyzer performs that whole-program scan itself once per run, then each per-package pass reports the dead functions declared in its files.
 
 The reachability logic mirrors `cmd/deadcode` (same RTA roots, generated-file and marker-method handling); portions are derived from it (BSD-3-Clause, Copyright The Go Authors).
 
@@ -117,6 +117,7 @@ Its analyzer flags are `-patterns`, `-roots-test`, `-treat-functions-as-used`, `
 ## Caveats
 
 - **Second package load.** The whole-program scan cannot reuse golangci-lint's package load (it needs SSA of the full program including dependencies), so the program is loaded twice. On large repos expect the linter to take roughly as long as a `cmd/deadcode` run.
+- **A scan on every run.** golangci-lint reuses a package's results until that package changes, but whether code is dead depends on every package. So the scan runs each time, and when it finds something different every package is linted afresh, by all linters.
 - **Reflection.** Like `cmd/deadcode`, RTA conservatively treats all methods of any type converted to an interface as reachable (they may be called via reflection), and code reached *only* through `reflect` or `go:linkname` may still be reported dead — use `//nolint:deadcode` for those.
 
 ## Ignoring Reports
