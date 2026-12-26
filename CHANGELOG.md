@@ -1,4 +1,4 @@
-## Unreleased
+## v0.1.1 (2026-12-25)
 
 - **Reports no longer go stale.** A change in another package is now seen without clearing golangci-lint's cache.
 - **The licence is now AGPL-3.0.** Anyone who runs a changed copy for others over a network must share their changes.

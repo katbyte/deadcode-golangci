@@ -24,7 +24,7 @@ version: v2.12.2
 plugins:
   - module: "github.com/katbyte/deadcode-golangci"
     import: "github.com/katbyte/deadcode-golangci/plugin"
-    version: v0.1.0
+    version: v0.1.1
 ```
 
 Build the custom binary:
